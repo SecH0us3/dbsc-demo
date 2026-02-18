@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DBSC Demo Home</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem;
+            background-color: #e0f7fa;
+        }
+
+        .content {
+            background: white;
+            padding: 2rem;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            text-align: center;
+            max-width: 600px;
+            width: 100%;
+        }
+
+        .controls {
+            margin-top: 2rem;
+            padding-top: 2rem;
+            border-top: 1px solid #eee;
+            text-align: left;
+        }
+
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            margin: 5px;
+            cursor: pointer;
+            border-radius: 4px;
+        }
+
+        button:hover {
+            background-color: #0056b3;
+        }
+
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+
+        #logs {
+            margin-top: 1rem;
+            padding: 1rem;
+            background: #333;
+            color: #0f0;
+            font-family: monospace;
+            height: 200px;
+            overflow-y: auto;
+            border-radius: 4px;
+            text-align: left;
+            white-space: pre-wrap;
+            font-size: 0.9em;
+        }
+
+        a {
+            color: #007bff;
+            text-decoration: none;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="content">
+        <h1>Hello {{ username }}!</h1>
+        <p>You are logged in.</p>
+        <p>Session ID: <code id="session-id">{{ session_id }}</code></p>
+        <p><a href="/">Logout (Go to Login)</a></p>
+
+        <div class="controls">
+            <h3>DBSC JS Simulator</h3>
+            <p>Use these buttons to simulate the browser's DBSC behavior.</p>
+            <div>
+                <button id="btn-register" onclick="registerSession()">1. Register Device (Generate Keys)</button>
+                <button id="btn-refresh" onclick="refreshSession()" disabled>2. Refresh Session (Sign
+                    Challenge)</button>
+            </div>
+            <div id="logs">Logs will appear here...</div>
+        </div>
+    </div>
+
+    <script>
+        const sessionId = "{{ session_id }}";
+        const isDbscOnServer = JSON.parse("{{ 'true' if is_dbsc else 'false' }}");
+        let keyPair = null;
+
+        function log(msg) {
+            const el = document.getElementById('logs');
+            el.innerText += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
+            el.scrollTop = el.scrollHeight;
+            console.log(msg);
+        }
+
+        async function init() {
+            log("Session ID for this page: " + sessionId);
+            log("Server DBSC status: " + (isDbscOnServer ? "Active" : "Not Registered"));
+
+            // Check for stored keys
+            const storedKey = sessionStorage.getItem('dbsc_key');
+            if (storedKey) {
+                try {
+                    const jwk = JSON.parse(storedKey);
+                    log("Found keys in browser storage.");
+
+                    if (isDbscOnServer) {
+                        const privateKey = await window.crypto.subtle.importKey(
+                            "jwk", jwk,
+                            { name: "ECDSA", namedCurve: "P-256" },
+                            true, ["sign"]
+                        );
+                        keyPair = { privateKey: privateKey };
+                        document.getElementById('btn-refresh').disabled = false;
+                        document.getElementById('btn-register').disabled = true;
+                        log("Keys imported. Ready to refresh.");
+                    } else {
+                        log("!! Browser has keys but server session is not registered. You must re-register now.");
+                        document.getElementById('btn-register').disabled = false;
+                        document.getElementById('btn-refresh').disabled = true;
+                    }
+                } catch (e) {
+                    log("Failed to import stored key: " + e);
+                }
+            } else {
+                log("No keys found in browser storage.");
+            }
+        }
+
+        window.onload = init;
+
+        function base64UrlEncode(arrayBuffer) {
+            return btoa(String.fromCharCode.apply(null, new Uint8Array(arrayBuffer)))
+                .replace(/\+/g, '-')
+                .replace(/\//g, '_')
+                .replace(/=+$/, '');
+        }
+
+        async function registerSession() {
+            try {
+                log("Generating ECDSA P-256 Key Pair...");
+                keyPair = await window.crypto.subtle.generateKey(
+                    { name: "ECDSA", namedCurve: "P-256" },
+                    true,
+                    ["sign", "verify"]
+                );
+
+                // Export Public Key to JWK
+                const pubJwk = await window.crypto.subtle.exportKey("jwk", keyPair.publicKey);
+                // Export Private Key to store
+                const privJwk = await window.crypto.subtle.exportKey("jwk", keyPair.privateKey);
+
+                // Remove optional fields that might confuse server or keep them standard
+                const publicJwk = {
+                    kty: pubJwk.kty,
+                    crv: pubJwk.crv,
+                    x: pubJwk.x,
+                    y: pubJwk.y,
+                    kid: "js-simulated-key"
+                };
+
+                log("Public Key Generated. Registering...");
+
+                // Create JWT (Header . Payload . Signature)
+                // Note: Signing in JS with WebCrypto for JWT format
+
+                const header = { alg: "ES256", typ: "JWT", kid: "js-simulated-key" };
+                const payload = { key: publicJwk }; // Server expects 'key' claim
+
+                const token = await createJwt(header, payload, keyPair.privateKey);
+
+                // Send to /StartSession
+                const resp = await fetch('/StartSession', {
+                    method: 'POST',
+                    body: token
+                });
+
+                if (resp.ok) {
+                    const data = await resp.json();
+                    log("Registration Successful!");
+                    log("Received Config: " + JSON.stringify(data, null, 2));
+
+                    // Store Private Key
+                    sessionStorage.setItem('dbsc_key', JSON.stringify(privJwk));
+
+                    document.getElementById('btn-refresh').disabled = false;
+                    document.getElementById('btn-register').disabled = true;
+
+                    log("Reloading page to update server status...");
+                    setTimeout(() => location.reload(), 1500);
+                } else {
+                    log("Registration Failed: " + await resp.text());
+                }
+
+            } catch (e) {
+                log("Error: " + e);
+            }
+        }
+
+        async function refreshSession() {
+            try {
+                log("Simulating Refresh...");
+
+                // POST to RefreshEndpoint
+                const headers = { "X-Secure-Session-Id": sessionId };
+                const resp1 = await fetch('/RefreshEndpoint', {
+                    method: 'POST',
+                    headers: headers
+                });
+
+                log("Initial Status: " + resp1.status);
+
+                if (resp1.status === 403 && resp1.headers.has('X-Secure-Session-Challenge')) {
+                    const challenge = resp1.headers.get('X-Secure-Session-Challenge');
+                    log("Received Challenge: " + challenge);
+
+                    // Sign Challenge
+                    const proofToken = await createJwt({ alg: "ES256", typ: "JWT" }, { challenge: challenge }, keyPair.privateKey);
+
+                    log("Proof generated. Retrying refresh...");
+
+                    const headers2 = {
+                        "X-Secure-Session-Id": sessionId,
+                        "X-Secure-Session-Response": proofToken
+                    };
+                    const resp2 = await fetch('/RefreshEndpoint', {
+                        method: 'POST',
+                        headers: headers2
+                    });
+
+                    if (resp2.ok) {
+                        log("Refresh Successful! (200 OK)");
+                        log("Got new cookies (handled by browser).");
+                    } else {
+                        log("Refresh Failed: " + await resp2.text());
+                    }
+
+                } else if (resp1.status === 403) {
+                    const errorText = await resp1.text();
+                    log("Server Response: " + errorText);
+                    if (errorText.includes("Session not found")) {
+                        log("!! Session invalid. The server may have restarted. Please refresh the page and login again.");
+                    } else if (errorText.includes("Session not registered")) {
+                        log("!! Session exists but has no keys (DBSC not active). Please click 'Register Device'.");
+                        // If server doesn't know our key, we should re-register.
+                        document.getElementById('btn-register').disabled = false;
+                        document.getElementById('btn-refresh').disabled = true;
+                    }
+                } else {
+                    log("Did not get expected 403+Challenge. Maybe session invalid or already fresh?");
+                    log(await resp1.text());
+                }
+
+            } catch (e) {
+                log("Error: " + e);
+            }
+        }
+
+        async function createJwt(header, payload, privateKey) {
+            const headerB64 = base64UrlEncode(new TextEncoder().encode(JSON.stringify(header)));
+            const payloadB64 = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+            const unsignedToken = `${headerB64}.${payloadB64}`;
+
+            const signatureBuffer = await window.crypto.subtle.sign(
+                { name: "ECDSA", hash: { name: "SHA-256" } },
+                privateKey,
+                new TextEncoder().encode(unsignedToken)
+            );
+
+            const signatureB64 = base64UrlEncode(signatureBuffer);
+            return `${unsignedToken}.${signatureB64}`;
+        }
+    </script>
+</body>
+
+</html>
