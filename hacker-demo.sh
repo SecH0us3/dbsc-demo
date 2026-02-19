@@ -1,0 +1,14 @@
+curl 'https://localhost:8788/api/status' \
+  -H 'Accept: */*' \
+  -H 'Accept-Language: en-GB,en-US;q=0.9,en;q=0.8' \
+  -H 'Connection: keep-alive' \
+  -b 'auth_cookie=eyJhbGciOiJIUzI1NiJ9.eyJ1c2VybmFtZSI6InRlc3R1c2VyIiwic2Vzc2lvbklkIjoiNjVlZWFlZTQtMWY2Ni00YTc5LWJlYTEtYjY0YmE5Yzk4OGYzIiwiaWF0IjoxNzcxNTMyNjQ0LCJleHAiOjE3NzQxMjQ2NDR9.SYmh5A5MXmj-k28z0WV_Li6MipNkHT2UDek0D3gj5ps; dbsc_state=eyJhbGciOiJIUzI1NiJ9.eyJqd2siOnsiY3J2IjoiUC0yNTYiLCJrdHkiOiJFQyIsIngiOiJ2aE11Yy1LWHYzX2tudjZfUl9nMlRyYXJwSy0tTHRCZi1XZTVheFF5VWJBIiwieSI6ImkxU1N5QTdTU1RHV3oweko1WlkxZ2hWaEpCeUtRTmxsQjBqLVh0ZmZzVE0ifSwidXNlcm5hbWUiOiJ0ZXN0dXNlciIsInNlc3Npb25JZCI6IjY1ZWVhZWU0LTFmNjYtNGE3OS1iZWExLWI2NGJhOWM5ODhmMyIsImlhdCI6MTc3MTUzMjY0NCwiZXhwIjoxNzc0MTI0NjQ0fQ.OSnQtuGOjZ_Rtrup0G6z9BU1d2m1FAVggj_DXhOdrKk; sl_auth_cookie=eyJhbGciOiJIUzI1NiJ9.eyJ1c2VybmFtZSI6InRlc3R1c2VyIiwic2Vzc2lvbklkIjoiNjVlZWFlZTQtMWY2Ni00YTc5LWJlYTEtYjY0YmE5Yzk4OGYzIiwiaWF0IjoxNzcxNTMzODM5LCJleHAiOjE3NzE1MzM4Njl9.I8HeaqkDQaJqVXmuQinI2Hd1jWqtB9-Wz9vzjrzzXJ8' \
+  -H 'Referer: https://localhost:8788/home' \
+  -H 'Sec-Fetch-Dest: empty' \
+  -H 'Sec-Fetch-Mode: cors' \
+  -H 'Sec-Fetch-Site: same-origin' \
+  -H 'User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36' \
+  -H 'sec-ch-ua: "Not:A-Brand";v="99", "Google Chrome";v="145", "Chromium";v="145"' \
+  -H 'sec-ch-ua-mobile: ?0' \
+  -H 'sec-ch-ua-platform: "macOS"' \
+  --insecure | jq
