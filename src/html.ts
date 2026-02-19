@@ -139,20 +139,17 @@ export const loginHtml = `<!DOCTYPE html>
       Any username / password accepted.<br>
       Server sends <code>Secure-Session-Registration</code> header on login.<br>
       Chrome (with DBSC flags) handles registration natively.<br>
-      JS simulator is available as fallback for browsers without DBSC support.
+      Enable <code>chrome://flags/#enable-standard-device-bound-session-credentials</code>
     </div>
   </div>
 </body>
 </html>`;
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Home page — Hybrid mode
+// ─── Home page — Monitoring Dashboard ─────────────────────────────────────────
 //
-//  Two modes of operation:
-//  A) Native Chrome DBSC:  Chrome handles everything after seeing
-//     Secure-Session-Registration header. Dashboard polls /api/status.
-//  B) JS Simulator (fallback): For browsers without DBSC support.
-//     Manual buttons to register device and refresh cookie.
+//  Native Chrome DBSC: Chrome handles everything natively after seeing
+//  the Secure-Session-Registration header. Dashboard polls /api/status.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const homeHtml = (username: string, sessionId: string, isDbsc: boolean, isRegistered: boolean) => `<!DOCTYPE html>
@@ -476,48 +473,26 @@ export const homeHtml = (username: string, sessionId: string, isDbsc: boolean, i
     </div>
   </div>
 
-  <!-- Main panel with mode tabs -->
+  <!-- Main panel -->
   <div class="card full">
-    <div class="card-title">Protocol Execution</div>
-
-    <div class="mode-tabs">
-      <button class="mode-tab active" id="tab-auto" onclick="switchMode('auto')">
-        📡 Auto Monitor (polls /api/status)
-      </button>
-      <button class="mode-tab" id="tab-sim" onclick="switchMode('sim')">
-        🧪 JS Simulator (manual fallback)
-      </button>
+    <div class="card-title">Live Monitoring
+      <span style="color:#475569; font-weight:400; text-transform:none; letter-spacing:0; font-size:11px; margin-left:8px;">
+        (polling /api/status every 2s to observe Chrome's native DBSC actions)
+      </span>
     </div>
 
-    <!-- Auto Monitor mode -->
-    <div class="mode-panel active" id="panel-auto">
-      <div class="stats-row">
-        <div class="stat">
-          <div class="stat-label">Refreshes observed</div>
-          <div class="counter" id="refresh-count">0</div>
-        </div>
-        <div class="stat">
-          <div class="stat-label">Last active</div>
-          <div class="counter" id="last-active" style="font-size:14px;">—</div>
-        </div>
-        <div class="stat">
-          <div class="stat-label">Poll interval</div>
-          <div class="counter" style="font-size:14px;">2s</div>
-        </div>
+    <div class="stats-row">
+      <div class="stat">
+        <div class="stat-label">Refreshes observed</div>
+        <div class="counter" id="refresh-count">0</div>
       </div>
-    </div>
-
-    <!-- JS Simulator mode -->
-    <div class="mode-panel" id="panel-sim">
-      <div class="btn-row">
-        <button id="btn-register" class="btn btn-primary" onclick="doRegisterSession()"
-          ${isRegistered ? 'disabled' : ''}>
-          📱 1: Register Device (StartSession)
-        </button>
-        <button id="btn-refresh" class="btn btn-secondary" onclick="doRefreshSession()"
-          ${!isRegistered ? 'disabled' : ''}>
-          🔄 2: Refresh Cookie (Challenge-Response)
-        </button>
+      <div class="stat">
+        <div class="stat-label">Last seen active</div>
+        <div class="counter" id="last-active" style="font-size:14px;">—</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Polling interval</div>
+        <div class="counter" style="font-size:14px;">2s</div>
       </div>
     </div>
 
@@ -535,23 +510,12 @@ export const homeHtml = (username: string, sessionId: string, isDbsc: boolean, i
 <script>
 // ─── State ────────────────────────────────────────────────────────────────────
 const PAGE_SESSION_ID = "${sessionId}";
-let dbscKeyPair = null;
 let prevDbscActive = ${isDbsc};
 let prevRegistered = ${isRegistered};
 let refreshCount = 0;
-let activeMode = 'auto';
 const COOKIE_TTL = 30;
 let cookieCountdown = 0;
 let countdownInterval = null;
-
-// ─── Mode switching ──────────────────────────────────────────────────────────
-function switchMode(mode) {
-  activeMode = mode;
-  document.getElementById('panel-auto').classList.toggle('active', mode === 'auto');
-  document.getElementById('panel-sim').classList.toggle('active', mode === 'sim');
-  document.getElementById('tab-auto').classList.toggle('active', mode === 'auto');
-  document.getElementById('tab-sim').classList.toggle('active', mode === 'sim');
-}
 
 // ─── Console ─────────────────────────────────────────────────────────────────
 function log(msg, cls = 'log-info') {
@@ -651,12 +615,6 @@ function updateUI(s) {
     stepRefNum.textContent = s.dbscActive ? '3' : '⟳';
   }
 
-  // Sim buttons
-  if (s.registered) {
-    document.getElementById('btn-register').disabled = true;
-    document.getElementById('btn-refresh').disabled = false;
-  }
-
   if (s.dbscActive) {
     document.getElementById('last-active').textContent = new Date().toLocaleTimeString();
   }
@@ -695,201 +653,16 @@ function updateSlDisplay() {
   }
 }
 
-// ─── JS Simulator: Crypto Helpers ───────────────────────────────────────────
-function b64url(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
-}
-
-async function buildDbscJwt(privateKey, payload, includePublicKey) {
-  const header = { alg: 'ES256', typ: 'dbsc+jwt' };
-
-  if (includePublicKey) {
-    const pubJwk = await crypto.subtle.exportKey('jwk', includePublicKey);
-    delete pubJwk.key_ops;
-    delete pubJwk.ext;
-    header.jwk = pubJwk;
-  }
-
-  const enc = new TextEncoder();
-  const headerB64 = b64url(enc.encode(JSON.stringify(header)));
-  const payloadB64 = b64url(enc.encode(JSON.stringify(payload)));
-  const sigInput = headerB64 + '.' + payloadB64;
-
-  const rawSig = await crypto.subtle.sign(
-    { name: 'ECDSA', hash: 'SHA-256' },
-    privateKey,
-    enc.encode(sigInput)
-  );
-
-  return sigInput + '.' + b64url(rawSig);
-}
-
-// ─── JS Simulator: Registration ─────────────────────────────────────────────
-async function doRegisterSession() {
-  document.getElementById('btn-register').disabled = true;
-  log('─── StartSession (Registration) ─────────────────', 'log-header');
-
-  try {
-    log('Generating ECDSA P-256 key pair (simulating TPM/Secure Enclave)…', 'log-info');
-    const kp = await crypto.subtle.generateKey(
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      true, ['sign', 'verify']
-    );
-
-    const pubJwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
-    log('Key pair generated. Public key: crv=' + pubJwk.crv + ' x=' + pubJwk.x.substring(0,10) + '…', 'log-info');
-
-    // Get registration challenge
-    log('→ GET /GetRegistrationChallenge', 'log-send');
-    const chalResp = await fetch('/GetRegistrationChallenge');
-    if (!chalResp.ok) {
-      log('ERROR: No registration challenge available. Please log in again.', 'log-error');
-      document.getElementById('btn-register').disabled = false;
-      return;
-    }
-    const { challenge } = await chalResp.json();
-    log('← Challenge: ' + challenge, 'log-receive');
-
-    // Build registration JWT
-    const jwt = await buildDbscJwt(kp.privateKey, { jti: challenge }, kp.publicKey);
-    log('Signed registration JWT (typ=dbsc+jwt, jwk in header, jti=challenge).', 'log-info');
-
-    // POST /StartSession
-    log('→ POST /StartSession  Secure-Session-Response: <dbsc+jwt>', 'log-send');
-    const resp = await fetch('/StartSession', {
-      method: 'POST',
-      headers: { 'Secure-Session-Response': jwt },
-    });
-
-    if (!resp.ok) {
-      log('Registration FAILED: ' + resp.status + ' ' + await resp.text(), 'log-error');
-      document.getElementById('btn-register').disabled = false;
-      return;
-    }
-
-    const config = await resp.json();
-    log('← 200 OK  Session config received:', 'log-receive');
-    log('  session_identifier: ' + config.session_identifier, 'log-info');
-    log('  refresh_url: ' + config.refresh_url, 'log-info');
-    log('sl_auth_cookie set by server (30s lifetime). Device REGISTERED! 🎉', 'log-success');
-
-    dbscKeyPair = { privateKey: kp.privateKey };
-    const privJwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
-    sessionStorage.setItem('dbsc_priv_jwk', JSON.stringify(privJwk));
-
-    document.getElementById('btn-refresh').disabled = false;
-    prevRegistered = true;
-    prevDbscActive = true;
-    refreshCount++;
-    document.getElementById('refresh-count').textContent = refreshCount;
-
-    log('Reloading page to reflect state…', 'log-info');
-    setTimeout(() => location.reload(), 1500);
-
-  } catch (e) {
-    log('ERROR: ' + e, 'log-error');
-    document.getElementById('btn-register').disabled = false;
-  }
-}
-
-// ─── JS Simulator: Refresh ──────────────────────────────────────────────────
-async function doRefreshSession() {
-  if (!dbscKeyPair) {
-    log('No device key available. Register first.', 'log-error');
-    return;
-  }
-
-  document.getElementById('btn-refresh').disabled = true;
-  log('─── RefreshSession (Challenge-Response) ─────────', 'log-header');
-
-  try {
-    log('→ POST /RefreshSession (no proof yet)', 'log-send');
-    const r1 = await fetch('/RefreshSession', { method: 'POST' });
-
-    if (r1.status !== 403) {
-      log('Unexpected response: ' + r1.status + ' ' + await r1.text(), 'log-warning');
-      document.getElementById('btn-refresh').disabled = false;
-      return;
-    }
-
-    const challengeHeader = r1.headers.get('Secure-Session-Challenge');
-    log('← 403  Secure-Session-Challenge: ' + challengeHeader, 'log-receive');
-
-    if (!challengeHeader) {
-      log('No Secure-Session-Challenge header received.', 'log-error');
-      document.getElementById('btn-refresh').disabled = false;
-      return;
-    }
-
-    const challengeMatch = challengeHeader.match(/^"([^"]+)"/);
-    if (!challengeMatch) {
-      log('Could not parse challenge: ' + challengeHeader, 'log-error');
-      document.getElementById('btn-refresh').disabled = false;
-      return;
-    }
-    const challenge = challengeMatch[1];
-    log('Challenge: ' + challenge, 'log-info');
-
-    const proofJwt = await buildDbscJwt(dbscKeyPair.privateKey, { jti: challenge });
-    log('Signed proof JWT (typ=dbsc+jwt, payload.jti=challenge).', 'log-info');
-
-    log('→ POST /RefreshSession  Secure-Session-Response: <dbsc+jwt proof>', 'log-send');
-    const r2 = await fetch('/RefreshSession', {
-      method: 'POST',
-      headers: { 'Secure-Session-Response': proofJwt },
-    });
-
-    if (r2.ok) {
-      const config = await r2.json();
-      log('← 200 OK  New sl_auth_cookie issued! 🎉', 'log-success');
-      log('  session_identifier: ' + config.session_identifier, 'log-info');
-      log('Session refreshed. Cookie renewed for 30s.', 'log-success');
-      prevDbscActive = true;
-      refreshCount++;
-      document.getElementById('refresh-count').textContent = refreshCount;
-      startCountdown();
-    } else {
-      log('Refresh FAILED: ' + r2.status + ' ' + await r2.text(), 'log-error');
-    }
-  } catch (e) {
-    log('ERROR: ' + e, 'log-error');
-  }
-
-  document.getElementById('btn-refresh').disabled = false;
-}
-
 // ─── Init ────────────────────────────────────────────────────────────────────
 async function init() {
   log('Session: user=${username}, id=${sessionId.substring(0, 16)}…');
   log('Initial state: registered=${isRegistered}, dbscActive=${isDbsc}');
 
-  // Restore simulator key if available
-  const stored = sessionStorage.getItem('dbsc_priv_jwk');
-  if (stored) {
-    try {
-      const jwk = JSON.parse(stored);
-      const key = await crypto.subtle.importKey(
-        'jwk', jwk,
-        { name: 'ECDSA', namedCurve: 'P-256' },
-        true, ['sign']
-      );
-      dbscKeyPair = { privateKey: key };
-      log('Restored device key from sessionStorage.', 'log-info');
-    } catch (e) {
-      log('Could not restore key: ' + e, 'log-warning');
-    }
+  if (!${isRegistered}) {
+    log('Waiting for Chrome to detect Secure-Session-Registration header and register device…', 'log-warning');
   }
 
-  // If registered but expired, auto-refresh via simulator
-  if (${isRegistered} && !${isDbsc} && dbscKeyPair) {
-    log('Cookie expired, device registered. Auto-refreshing…', 'log-warning');
-    setTimeout(() => doRefreshSession(), 500);
-  }
-
-  // Start status polling (detects both native Chrome DBSC and simulator actions)
+  // Start status polling (detects native Chrome DBSC actions)
   pollStatus();
   setInterval(pollStatus, 2000);
 

@@ -281,32 +281,6 @@ app.get('/api/status', async (c) => {
   })
 })
 
-// ── GET /GetRegistrationChallenge (JS Simulator helper) ───────────────────────
-//
-// Only needed by the JS simulator fallback. Native Chrome reads the challenge
-// from the Secure-Session-Registration header directly.
-
-app.get('/GetRegistrationChallenge', async (c) => {
-  const secret = getSecret(c)
-
-  const llToken = getCookie(c, LONG_LIVED_COOKIE)
-  if (!llToken || !await verifyCookie(secret, llToken)) {
-    return c.json({ error: 'Unauthorized' }, 401)
-  }
-
-  const challengeCookieToken = getCookie(c, CHALLENGE_COOKIE)
-  if (!challengeCookieToken) {
-    return c.json({ error: 'No pending registration challenge' }, 404)
-  }
-
-  const data = await verifyCookie(secret, challengeCookieToken)
-  if (!data) {
-    return c.json({ error: 'Challenge expired' }, 410)
-  }
-
-  return c.json({ challenge: data.challenge })
-})
-
 //
 // Spec flow:
 //   Browser → POST /StartSession
