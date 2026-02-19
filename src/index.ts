@@ -415,7 +415,8 @@ app.post('/RefreshSession', async (c) => {
       maxAge: 120,
     })
 
-    // Spec header format: Secure-Session-Challenge: "challenge_value";id="session_id"
+    // Spec format (Structured Field): "challenge_value";id="session_id"
+    // Since challenge is a string and the parameter id is a string, they must both be quoted.
     c.header('Secure-Session-Challenge', `"${challenge}";id="${sessionId}"`)
     c.status(403)
     return c.text('Challenge Required')
